@@ -89,6 +89,52 @@ const LoadingDots = memo(() => (
   </div>
 ));
 
+// ── TypeWriter — streams text content character by character ──────────────────
+
+const TypeWriter = memo<{ text: string; speed?: number }>(({ text, speed = 18 }) => {
+  const [displayed, setDisplayed] = React.useState('');
+  const indexRef  = useRef(0);
+  const rafRef    = useRef<number>(0);
+  const lastRef   = useRef<number>(0);
+
+  useEffect(() => {
+    indexRef.current = 0;
+    setDisplayed('');
+    lastRef.current  = 0;
+
+    const tick = (now: number) => {
+      if (now - lastRef.current >= speed) {
+        lastRef.current = now;
+        indexRef.current += 1;
+        setDisplayed(text.slice(0, indexRef.current));
+        if (indexRef.current < text.length) {
+          rafRef.current = requestAnimationFrame(tick);
+        }
+      } else {
+        rafRef.current = requestAnimationFrame(tick);
+      }
+    };
+    rafRef.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafRef.current);
+  }, [text, speed]);
+
+  return (
+    <span>
+      {displayed}
+      {displayed.length < text.length && (
+        <span style={{
+          display: 'inline-block', width: 2, height: '1em',
+          background: '#4F46E5', marginLeft: 1, verticalAlign: 'text-bottom',
+          animation: 'pulse-dot 0.8s ease-in-out infinite',
+          borderRadius: 1,
+        }} />
+      )}
+    </span>
+  );
+});
+
+
+
 // ── EmptyState ────────────────────────────────────────────────────────────────
 
 const EmptyState = memo(() => (
@@ -194,7 +240,7 @@ const UserMessage = memo<UserMessageProps>(({ text, file, time }) => (
 
 // ── AIResultCard — Tabbed design ──────────────────────────────────────────────
 
-type Tab = 'info' | 'risk' | 'insights';
+type Tab = 'summary' | 'info' | 'risk' | 'insights';
 
 interface AIResultCardProps {
   analysis: AIAnalysis;
@@ -202,6 +248,7 @@ interface AIResultCardProps {
   aiPopulatedFields: string[];
   onApplyToForm: () => void;
   onClear: () => void;
+  onExport: () => void;
 }
 
 const STAT_FIELD_LABEL: Record<string, string> = {
@@ -210,14 +257,15 @@ const STAT_FIELD_LABEL: Record<string, string> = {
   complaint_category: 'Category', source: 'Source',
 };
 
-const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulatedFields, onApplyToForm, onClear }) => {
-  const [activeTab, setActiveTab] = useState<Tab>('info');
+const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulatedFields, onApplyToForm, onClear, onExport }) => {
+  const [activeTab, setActiveTab] = useState<Tab>('summary');
   const ef = analysis.extracted_fields ?? {};
   const fc = analysis.field_confidence  ?? {};
   const completeness   = Math.round((analysis.completeness_score ?? 0) * 100);
   const reviewFields   = Object.entries(fc).filter(([, v]) => v.confidence < 0.75);
 
   const tabs: { key: Tab; label: string; count?: number }[] = [
+    { key: 'summary',  label: 'Summary' },
     { key: 'info',     label: 'Extracted' },
     { key: 'risk',     label: 'Risk' },
     { key: 'insights', label: 'Insights', count: (analysis.possible_root_causes?.length ?? 0) + (analysis.recommended_capa?.length ?? 0) },
@@ -310,6 +358,7 @@ const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulate
         <div style={{
           display: 'flex', borderBottom: '1px solid #F1F5F9',
           background: '#FAFAFA', padding: '0 16px',
+          overflowX: 'auto',
         }}>
           {tabs.map(t => (
             <button
@@ -321,7 +370,7 @@ const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulate
                 color: activeTab === t.key ? '#4F46E5' : '#94A3B8',
                 cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5,
                 borderBottom: `2px solid ${activeTab === t.key ? '#4F46E5' : 'transparent'}`,
-                marginBottom: -1, transition: 'all 0.15s',
+                marginBottom: -1, transition: 'all 0.15s', whiteSpace: 'nowrap',
               }}
             >
               {t.label}
@@ -342,7 +391,67 @@ const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulate
         {/* Tab content */}
         <div style={{ padding: '14px 16px', animation: 'fadeUp 0.18s ease' }}>
 
-          {/* ── INFO TAB ── */}
+          {/* ── SUMMARY TAB ── */}
+          {activeTab === 'summary' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {analysis.complaint_summary && (
+                <div style={{
+                  padding: '12px 14px',
+                  background: 'linear-gradient(135deg, #EEF2FF, #F5F3FF)',
+                  borderRadius: 12, border: '1px solid #C7D2FE',
+                  fontSize: 13, color: '#1E1B4B', lineHeight: 1.7,
+                }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, color: '#6366F1', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 7 }}>
+                    ✦ AI Summary
+                  </div>
+                  <TypeWriter text={analysis.complaint_summary} speed={12} />
+                </div>
+              )}
+
+              {/* Quick stats row */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+                {analysis.suggested_severity && (
+                  <div style={{ padding: '10px 12px', background: '#FAFAFA', border: '1px solid #F1F5F9', borderRadius: 10, textAlign: 'center' }}>
+                    <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 }}>Severity</div>
+                    <Pill label={analysis.suggested_severity} c={sevColor(analysis.suggested_severity)} />
+                  </div>
+                )}
+                {analysis.suggested_risk && (
+                  <div style={{ padding: '10px 12px', background: '#FAFAFA', border: '1px solid #F1F5F9', borderRadius: 10, textAlign: 'center' }}>
+                    <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 }}>Risk</div>
+                    <Pill label={analysis.suggested_risk} c={riskColor(analysis.suggested_risk)} />
+                  </div>
+                )}
+                <div style={{ padding: '10px 12px', background: '#FAFAFA', border: '1px solid #F1F5F9', borderRadius: 10, textAlign: 'center' }}>
+                  <div style={{ fontSize: 9.5, fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 6 }}>Complete</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: completeness >= 80 ? '#16A34A' : completeness >= 55 ? '#D97706' : '#DC2626' }}>
+                    {completeness}%
+                  </div>
+                </div>
+              </div>
+
+              {/* Missing info */}
+              {analysis.missing_information?.length > 0 && (
+                <div style={{ padding: '10px 12px', background: '#FFFBEB', border: '1px solid #FCD34D', borderRadius: 10 }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: '#92400E', marginBottom: 7 }}>
+                    ⚠ Missing information ({analysis.missing_information.length})
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {analysis.missing_information.map((m, i) => (
+                      <span key={i} style={{
+                        padding: '2px 8px', borderRadius: 4, fontSize: 11, fontWeight: 500,
+                        background: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A',
+                      }}>
+                        {m}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── EXTRACTED TAB ── */}
           {activeTab === 'info' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {Object.entries(STAT_FIELD_LABEL).map(([field, label], i) => {
@@ -606,6 +715,26 @@ const AIResultCard = memo<AIResultCardProps>(({ analysis, duplicates, aiPopulate
             onMouseOut={e  => { e.currentTarget.style.background = '#FFFFFF'; e.currentTarget.style.borderColor = '#E2E8F0'; }}
           >
             Review &amp; Edit
+          </button>
+          <button
+            onClick={onExport}
+            title="Download analysis report (.txt)"
+            style={{
+              height: 40, borderRadius: 10, padding: '0 14px',
+              background: '#FFFFFF', color: '#4F46E5',
+              border: '1.5px solid #C7D2FE', fontSize: 12.5, fontWeight: 600,
+              cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap',
+              display: 'flex', alignItems: 'center', gap: 5,
+            }}
+            onMouseOver={e => { e.currentTarget.style.background = '#EEF2FF'; }}
+            onMouseOut={e  => { e.currentTarget.style.background = '#FFFFFF'; }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            Export
           </button>
         </div>
 
@@ -1024,6 +1153,52 @@ const CopilotPanel: React.FC = () => {
     setConflicts([]); setPending([]);
   };
 
+  const handleExport = useCallback(() => {
+    if (!analysis) return;
+    const ef = analysis.extracted_fields ?? {};
+    const lines: string[] = [
+      'AIVOA PHARMA QMS — COMPLAINT ANALYSIS REPORT',
+      '='.repeat(50),
+      '',
+      `Generated: ${new Date().toLocaleString()}`,
+      `Model: ${analysis.model_name ?? 'Unknown'}${analysis.is_fallback_used ? ' (Demo)' : ''}`,
+      '',
+      '── SUMMARY ──',
+      analysis.complaint_summary ?? 'N/A',
+      '',
+      '── EXTRACTED FIELDS ──',
+      ...Object.entries(ef).map(([k, v]) => `  ${k.replace(/_/g, ' ')}: ${v}`),
+      '',
+      '── RISK ASSESSMENT ──',
+      `  Severity: ${analysis.suggested_severity ?? 'N/A'}`,
+      `  Risk Level: ${analysis.suggested_risk ?? 'N/A'}`,
+      `  Patient Safety: ${String(analysis.patient_safety_impact ?? 'N/A')}`,
+      `  Reasoning: ${analysis.risk_reasoning ?? 'N/A'}`,
+      '',
+      '── POSSIBLE ROOT CAUSES ──',
+      ...(analysis.possible_root_causes ?? []).map((c, i) => `  ${i + 1}. ${c}`),
+      '',
+      '── RECOMMENDED CAPA ──',
+      ...(analysis.recommended_capa ?? []).map((c, i) => `  ${i + 1}. ${c}`),
+      '',
+      '── NEXT ACTION ──',
+      analysis.suggested_next_action ?? 'N/A',
+      '',
+      '── COMPLETENESS ──',
+      `  Score: ${Math.round((analysis.completeness_score ?? 0) * 100)}%`,
+      ...(analysis.missing_information ?? []).map(m => `  Missing: ${m}`),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement('a');
+    a.href = url;
+    a.download = `aivoa_analysis_${Date.now()}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, [analysis]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#F8FAFC' }}>
 
@@ -1121,6 +1296,7 @@ const CopilotPanel: React.FC = () => {
             aiPopulatedFields={aiPopulatedFields}
             onApplyToForm={handleApplyToForm}
             onClear={handleClear}
+            onExport={handleExport}
           />
         )}
 
